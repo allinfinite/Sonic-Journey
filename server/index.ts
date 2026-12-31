@@ -58,6 +58,14 @@ app.use(cors({
 }));
 app.use(express.json());
 
+// Body parser errors can contain the submitted text. Keep this route's
+// validation failures private, including malformed JSON before the handler.
+app.use((err: unknown, req: express.Request, res: express.Response, next: express.NextFunction) => {
+  if (!/^\/api\/generate-journey\/?$/i.test(req.path)) return next(err);
+  const status = typeof err === 'object' && err !== null && 'status' in err && err.status === 413 ? 413 : 400;
+  res.status(status).json({ error: status === 413 ? 'Request too large' : 'Invalid request body' });
+});
+
 // Error handling for multer
 const handleUpload = (req: express.Request, res: express.Response, next: express.NextFunction) => {
   upload.single('audio')(req, res, (err) => {
@@ -81,7 +89,7 @@ app.get('/api/health', (req, res) => {
 
 // Generate journey endpoint
 app.post('/api/generate-journey', async (req: express.Request, res: express.Response) => {
-  const { prompt: rawPrompt, duration } = req.body;
+  const { prompt: rawPrompt, duration } = req.body ?? {};
 
   if (!rawPrompt || typeof rawPrompt !== 'string') {
     return res.status(400).json({ error: 'Prompt is required' });
@@ -99,22 +107,23 @@ app.post('/api/generate-journey', async (req: express.Request, res: express.Resp
     return res.status(400).json({ error: 'Duration must be between 5 and 180 minutes' });
   }
 
-  console.log(`Generating journey: "${prompt}" (${duration} minutes)`);
+  // Keep operational metadata only; the prompt can contain personal information.
+  console.log(`Generating journey (${duration} minutes)`);
 
   try {
     const journey = await generateJourney({ prompt, duration });
     
-    console.log(`Journey generated: ${journey.name} with ${journey.phases.length} phases`);
+    console.log(`Journey generated with ${journey.phases.length} phases`);
     
     res.json({
       success: true,
       journey,
     });
-  } catch (error) {
-    console.error('Journey generation error:', error);
+  } catch {
+    console.error('Journey generation failed');
     res.status(500).json({
       error: 'Journey generation failed',
-      message: error instanceof Error ? error.message : 'Unknown error',
+      message: 'Unable to generate a journey right now. Please try again.',
     });
   }
 });
