@@ -13,6 +13,8 @@ function getOpenAI(): OpenAI {
   if (!openai) {
     openai = new OpenAI({
       apiKey: process.env.OPENAI_API_KEY,
+      // Do not let SDK diagnostics log request/response content.
+      logLevel: 'off',
     });
   }
   return openai;
@@ -55,11 +57,9 @@ export async function generateJourney(
     const journey = validateAndNormalizeJourney(parsed, duration);
 
     return journey;
-  } catch (error) {
-    console.error('OpenAI API error:', error);
-    throw new Error(
-      `Failed to generate journey: ${error instanceof Error ? error.message : 'Unknown error'}`
-    );
+  } catch {
+    // Never rethrow raw provider/parse errors, which may contain user text.
+    throw new Error('Failed to generate journey');
   }
 }
 
