@@ -182,7 +182,7 @@ function createUserPrompt(userPrompt: string, duration: number): string {
 
 Requirements:
 - Total duration: ${duration} minutes
-- Generate 3-6 phases that create a complete therapeutic arc
+- Generate 3-${Math.min(6, Math.floor(duration))} phases that create a complete therapeutic arc; keep each phase between 1 and 60 minutes
 - Match the frequency ranges and rhythms to the user's intent
 - Ensure smooth transitions between phases
 - Make phase names descriptive and meaningful
@@ -426,32 +426,34 @@ function validateAndNormalizeJourney(
     };
   });
 
-  // Adjust phase durations to match requested duration
   const totalDuration = phases.reduce((sum, p) => sum + p.duration, 0);
-  if (Math.abs(totalDuration - requestedDuration) > 1) {
-    // Scale durations proportionally
-    const scale = requestedDuration / totalDuration;
-    phases.forEach((phase) => {
-      phase.duration = Math.max(1, Math.round(phase.duration * scale));
-    });
-
-    // Fine-tune to exact duration
-    const newTotal = phases.reduce((sum, p) => sum + p.duration, 0);
-    const diff = requestedDuration - newTotal;
-    if (diff !== 0 && phases.length > 0) {
-      // Adjust the longest phase
-      const longestIndex = phases.reduce(
-        (maxIdx, p, idx) => (p.duration > phases[maxIdx].duration ? idx : maxIdx),
-        0
-      );
-      phases[longestIndex].duration += diff;
-    }
+  // Maintain the existing 1–60 minute phase bounds while matching the
+  // requested duration, including fractional-minute model responses.
+  if (!Number.isFinite(totalDuration) || !Number.isFinite(requestedDuration) ||
+      requestedDuration < phases.length || requestedDuration > 60 * phases.length) {
+    throw new Error('Cannot fit phases to requested duration');
   }
-
-  // Final validation
+  if (Math.abs(totalDuration - requestedDuration) > 1e-9) {
+    let low = 0;
+    let high = 60;
+    const scaledDuration = (duration: number, scale: number) =>
+      Math.max(1, Math.min(60, duration * scale));
+    for (let i = 0; i < 64; i++) {
+      const scale = (low + high) / 2;
+      const total = phases.reduce((sum, p) => sum + scaledDuration(p.duration, scale), 0);
+      if (total < requestedDuration) low = scale;
+      else high = scale;
+    }
+    for (const phase of phases) {
+      phase.duration = scaledDuration(phase.duration, (low + high) / 2);
+    }
+    const diff = requestedDuration - phases.reduce((sum, p) => sum + p.duration, 0);
+    const adjustable = phases.find(p => p.duration + diff >= 1 && p.duration + diff <= 60);
+    if (adjustable) adjustable.duration += diff;
+  }
   const finalTotal = phases.reduce((sum, p) => sum + p.duration, 0);
-  if (Math.abs(finalTotal - requestedDuration) > 1) {
-    throw new Error(`Phase durations don't match requested duration: ${finalTotal} vs ${requestedDuration}`);
+  if (Math.abs(finalTotal - requestedDuration) > 1e-8) {
+    throw new Error('Phase durations do not match requested duration');
   }
 
   return {
