@@ -15,6 +15,19 @@ function assertNoContent(s: string) {
   for (const marker of markers) assert.equal(s.includes(marker), false, 'Private content in diagnostics');
 }
 
+function assertTiming(status: number, payload: any, suffix: string, duration: number) {
+  if (suffix === 'impossible-timing') {
+    assert.equal(status, 500);
+    assertNoContent(JSON.stringify(payload));
+    return;
+  }
+  assert.equal(status, 200);
+  assert.equal(payload.journey.duration_minutes, duration);
+  const durations: number[] = payload.journey.phases.map((phase: any) => phase.duration);
+  assert.ok(durations.every(d => d >= 1 && d <= 60));
+  assert.ok(Math.abs(durations.reduce((sum, d) => sum + d, 0) - duration) < 1e-8);
+}
+
 test('journey generation keeps prompts, titles and provider errors out of logs', async () => {
   // A local HTTP stub stands in for OpenAI. Never use a real key or production API.
   let providerCalls = 0;
@@ -39,11 +52,14 @@ test('journey generation keeps prompts, titles and provider errors out of logs',
       res.end(JSON.stringify({ error: { message: errorMarker + ' ' + promptMarker, type: 'invalid_request_error' } }));
       return;
     }
+    const phaseDurations = prompt.includes('fractional-timing') ? [0.75, 1.5, 1.5, 1.25] :
+      prompt.includes('long-timing') ? [10, 45, 60] :
+      prompt.includes('impossible-timing') ? [1, 1, 1, 1, 1, 1] : [5];
     const content = prompt.includes('invalid-response')
       ? 'bad JSON with ' + errorMarker
-      : JSON.stringify({ name: titleMarker, phases: [
-          { name: 'Settle', duration: 5, frequency: { start: 30, end: 40 }, amplitude: { start: 0.1, end: 0.2 } }
-        ] });
+      : JSON.stringify({ name: titleMarker, phases: phaseDurations.map(duration =>
+          ({ name: 'Settle', duration, frequency: { start: 30, end: 40 }, amplitude: { start: 0.1, end: 0.2 } })
+        ) });
     res.end(JSON.stringify({ choices: [{ finish_reason: prompt.includes('truncated-response') ? 'length' : 'stop', message: { content } }] }));
   });
   stub.listen(0, '127.0.0.1');
@@ -92,6 +108,10 @@ test('journey generation keeps prompts, titles and provider errors out of logs',
         assert.equal(r.payload.message, 'Unable to generate a journey right now. Please try again.');
       }
     }
+    for (const [suffix, duration] of [['fractional-timing', 5], ['long-timing', 179.5], ['impossible-timing', 5]] as const) {
+      const r = await vercel({ prompt: promptMarker + ' ' + suffix, duration });
+      assertTiming(r.status, r.payload, suffix, duration);
+    }
     assertNoContent(log.join('\n'));
     assert.ok(log.some(line => line.includes('Journey generated with 1 phases')));
 
@@ -132,6 +152,13 @@ test('journey generation keeps prompts, titles and provider errors out of logs',
         assert.equal(payload.message, 'Unable to generate a journey right now. Please try again.');
       }
     }
+    for (const [suffix, duration] of [['fractional-timing', 5], ['long-timing', 179.5], ['impossible-timing', 5]] as const) {
+      const r = await fetch(base + '/api/generate-journey', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prompt: promptMarker + ' ' + suffix, duration }),
+      });
+      assertTiming(r.status, await r.json(), suffix, duration);
+    }
     for (const route of ['/api/generate-journey', '/API/Generate-Journey/']) {
       const r = await fetch(base + route, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -149,7 +176,7 @@ test('journey generation keeps prompts, titles and provider errors out of logs',
     await delay(100);
     assertNoContent(serverLogs);
     assert.ok(serverLogs.includes('Journey generated with 1 phases'));
-    assert.equal(providerCalls, 8);
+    assert.equal(providerCalls, 14);
   } finally {
     Object.assign(console, originals);
     if (child && child.exitCode === null) {
