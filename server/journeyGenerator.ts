@@ -166,7 +166,7 @@ IMPORTANT:
 - All frequencies must be between 20-120 Hz
 - All amplitudes must be between 0-1
 - Use appropriate rhythm modes for the therapeutic intent
-- Create smooth transitions between phases
+- Create smooth transitions between phases: each phase must begin at the previous phase’s ending frequency and amplitude. Use gradual glides, not abrupt jumps.
 - Include nova_pattern for each phase to create dynamic light experiences
 - Match nova_pattern type to phase purpose (sweep for transitions, wave for meditation, burst for activation)
 - Include binaural_enabled and binaural_beat_frequency matching the entrainment for enhanced neural synchronization`;
@@ -184,7 +184,7 @@ Requirements:
 - Total duration: ${duration} minutes
 - Generate 3-${Math.min(6, Math.floor(duration))} phases that create a complete therapeutic arc; keep each phase between 1 and 60 minutes
 - Match the frequency ranges and rhythms to the user's intent
-- Ensure smooth transitions between phases
+- Ensure smooth transitions between phases: match the previous ending frequency and amplitude to the next starting values.
 - Make phase names descriptive and meaningful
 
 Return the journey configuration as JSON.`;
@@ -360,8 +360,8 @@ function validateAndNormalizeJourney(
     const freqEnd = Math.max(20, Math.min(120, phase.frequency?.end || 40));
 
     // Validate amplitude
-    const ampStart = Math.max(0, Math.min(1, phase.amplitude?.start || 0.5));
-    const ampEnd = Math.max(0, Math.min(1, phase.amplitude?.end || 0.5));
+    const ampStart = Math.max(0, Math.min(1, phase.amplitude?.start ?? 0.5));
+    const ampEnd = Math.max(0, Math.min(1, phase.amplitude?.end ?? 0.5));
 
     // Validate rhythm mode (expanded set)
     const validRhythms: RhythmMode[] = ['still', 'breathing', 'heartbeat', 'delta', 'theta', 'alpha', 'beta', 'gamma'];
@@ -425,6 +425,18 @@ function validateAndNormalizeJourney(
       binaural_carrier_frequency: phase.binaural_carrier_frequency || 200,
     };
   });
+
+  // Enforce continuous boundaries even when the model proposes mismatched
+  // endpoints. Preserve the opening/closing values and phase durations.
+  for (let i = 1; i < phases.length; i++) {
+    const previous = phases[i - 1];
+    const current = phases[i];
+    const frequency = (previous.frequency.end + current.frequency.start) / 2;
+    // Use the gentler of the two proposed amplitudes, never a louder join.
+    const amplitude = Math.min(previous.amplitude.end, current.amplitude.start);
+    previous.frequency.end = current.frequency.start = frequency;
+    previous.amplitude.end = current.amplitude.start = amplitude;
+  }
 
   const totalDuration = phases.reduce((sum, p) => sum + p.duration, 0);
   // Maintain the existing 1–60 minute phase bounds while matching the

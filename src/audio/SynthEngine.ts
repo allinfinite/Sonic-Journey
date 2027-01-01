@@ -5,6 +5,7 @@
 
 import type { JourneyConfig, PhaseConfig, AudioParams, RhythmMode, EntrainmentMode } from '../types/journey';
 import { ENTRAINMENT_PRESETS } from '../types/journey';
+import { glideValue, transitionWeight } from './PhaseTransition';
 import { createPsychedelicEngine, type PsychedelicEngine, type EnhancementPreset } from './PsychedelicEngine';
 
 // Map rhythm mode to entrainment mode (neural frequency bands)
@@ -494,16 +495,22 @@ export class SynthEngine {
     const { phaseIndex, progress, phase } = this.getCurrentPhase();
     if (!phase) return;
 
-    // Interpolate frequency
-    const freq =
-      phase.frequency.start + (phase.frequency.end - phase.frequency.start) * progress;
-    const amp =
-      phase.amplitude.start + (phase.amplitude.end - phase.amplitude.start) * progress;
+    const previous = this.journeyConfig.phases[phaseIndex - 1];
+    const durationSeconds = phase.duration * 60;
+    const elapsedSeconds = progress * durationSeconds;
+    // Glide from the previous endpoint to this phase's trajectory, preserving
+    // the rest of the phase, including saved/manual journeys.
+    const freq = glideValue(previous?.frequency.end, phase.frequency.start, phase.frequency.end, elapsedSeconds, durationSeconds);
+    const amp = glideValue(previous?.amplitude.end, phase.amplitude.start, phase.amplitude.end, elapsedSeconds, durationSeconds);
 
     // Get rhythm settings
     const rhythmMode = phase.rhythm_mode || 'breathing';
     const entrainmentMode = rhythmToEntrainment[rhythmMode];
     const preset = ENTRAINMENT_PRESETS[entrainmentMode];
+    const previousPreset = previous ? ENTRAINMENT_PRESETS[rhythmToEntrainment[previous.rhythm_mode || 'breathing']] : preset;
+    const weight = previous ? transitionWeight(elapsedSeconds, durationSeconds) : 1;
+    const rate = previousPreset.rate + (preset.rate - previousPreset.rate) * weight;
+    const depth = previousPreset.depth + (preset.depth - previousPreset.depth) * weight;
 
     // Schedule smooth parameter changes
     const now = this.ctx.currentTime;
@@ -534,15 +541,15 @@ export class SynthEngine {
     }
 
     // LFO rate (rhythm)
-    if (this.lfo.osc && preset.rate > 0) {
-      this.lfo.osc.frequency.setTargetAtTime(preset.rate, now, rampTime);
-      this.lfo.gain?.gain.setTargetAtTime(preset.depth, now, rampTime);
+    if (this.lfo.osc && rate > 0) {
+      this.lfo.osc.frequency.setTargetAtTime(rate, now, rampTime);
+      this.lfo.gain?.gain.setTargetAtTime(depth, now, rampTime);
     } else if (this.lfo.gain) {
       this.lfo.gain.gain.setTargetAtTime(0, now, rampTime);
     }
 
     // FM depth
-    const fmDepth = phase.fm_depth || 0;
+    const fmDepth = (previous ? previous.fm_depth ?? 0 : phase.fm_depth ?? 0) * (1 - weight) + (phase.fm_depth ?? 0) * weight;
     if (this.fmLfo.gain) {
       this.fmLfo.gain.gain.setTargetAtTime(fmDepth * 2, now, rampTime);
     }
@@ -772,10 +779,10 @@ export class SynthEngine {
     // Update frequencies if changed
     if (!this.binaural.enabled || this.binaural.beatFreq !== beatFreq || this.binaural.carrierFreq !== carrierFreq) {
       if (this.binaural.left.osc) {
-        this.binaural.left.osc.frequency.setTargetAtTime(leftFreq, now, rampTime);
+        this.binaural.left.osc.frequency.setTargetAtTime(leftFreq, now, 3);
       }
       if (this.binaural.right.osc) {
-        this.binaural.right.osc.frequency.setTargetAtTime(rightFreq, now, rampTime);
+        this.binaural.right.osc.frequency.setTargetAtTime(rightFreq, now, 3);
       }
       
       this.binaural.beatFreq = beatFreq;

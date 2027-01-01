@@ -7,6 +7,7 @@ import type { JourneyConfig, PhaseConfig, ProgressCallback, EntrainmentMode } fr
 import { ENTRAINMENT_PRESETS } from '../types/journey';
 import { Oscillator } from './Oscillator';
 import { Envelope } from './Envelope';
+import { scheduleGlide } from './PhaseTransition';
 import { SafetyProcessor } from './SafetyProcessor';
 import { createHarmonicEnricher } from './HarmonicEnricher';
 import { createEffectsChain } from './EffectsChain';
@@ -486,35 +487,33 @@ export class OfflineRenderer {
         message: `Scheduling ${phase.name}...`,
       });
 
-      // Foundation frequency ramps
-      foundationOsc.frequency.setValueAtTime(phase.frequency.start, time);
-      foundationOsc.frequency.linearRampToValueAtTime(phase.frequency.end, time + phaseDuration);
+      const previous = config.phases[i - 1];
+      scheduleGlide(foundationOsc.frequency, previous?.frequency.end,
+        phase.frequency.start, phase.frequency.end, time, phaseDuration);
 
-      // Harmony frequency (slightly lower)
-      const harmonyStart = phase.support_frequency?.start || phase.frequency.start - 5;
-      const harmonyEnd = phase.support_frequency?.end || phase.frequency.end - 5;
-      harmonyOsc.frequency.setValueAtTime(harmonyStart, time);
-      harmonyOsc.frequency.linearRampToValueAtTime(harmonyEnd, time + phaseDuration);
+      // Preserve the support carrier's own range when available.
+      const harmonyStart = phase.support_frequency?.start ?? phase.frequency.start - 5;
+      const harmonyEnd = phase.support_frequency?.end ?? phase.frequency.end - 5;
+      const previousHarmonyEnd = previous ? previous.support_frequency?.end ?? previous.frequency.end - 5 : undefined;
+      scheduleGlide(harmonyOsc.frequency, previousHarmonyEnd, harmonyStart, harmonyEnd, time, phaseDuration);
 
-      // Amplitude envelope on foundation gain
-      foundationGain.gain.setValueAtTime(phase.amplitude.start * 0.7, time);
-      foundationGain.gain.linearRampToValueAtTime(phase.amplitude.end * 0.7, time + phaseDuration);
+      const foundationLevel = config.layers.base_carrier ? 0.7 : 0;
+      const harmonyLevel = config.layers.support_carrier ? 0.4 : 0;
+      scheduleGlide(foundationGain.gain, previous ? previous.amplitude.end * foundationLevel : undefined,
+        phase.amplitude.start * foundationLevel, phase.amplitude.end * foundationLevel, time, phaseDuration);
+      scheduleGlide(harmonyGain.gain, previous ? previous.amplitude.end * harmonyLevel : undefined,
+        phase.amplitude.start * harmonyLevel, phase.amplitude.end * harmonyLevel, time, phaseDuration);
 
-      harmonyGain.gain.setValueAtTime(phase.amplitude.start * 0.4, time);
-      harmonyGain.gain.linearRampToValueAtTime(phase.amplitude.end * 0.4, time + phaseDuration);
-
-      // LFO rate based on rhythm mode
-      const rhythmMode = phase.rhythm_mode || 'breathing';
+      // Ramp modulation rate/depth as well as the carriers.
       const lfoRates: Record<string, number> = {
-        still: 0,
-        breathing: 0.083,
-        heartbeat: 1.0,
-        theta: 5.0,
-        alpha: 10.0,
+        still: 0, breathing: 0.083, heartbeat: 1.0, theta: 5.0, alpha: 10.0,
       };
-      const lfoRate = lfoRates[rhythmMode] || 0.083;
-      lfo.frequency.setValueAtTime(lfoRate, time);
-      lfoGain.gain.setValueAtTime(lfoRate > 0 ? 0.15 : 0, time);
+      const lfoRate = lfoRates[phase.rhythm_mode || 'breathing'] ?? 0.083;
+      const previousRate = previous ? lfoRates[previous.rhythm_mode || 'breathing'] ?? 0.083 : undefined;
+      scheduleGlide(lfo.frequency, previousRate, lfoRate, lfoRate, time, phaseDuration);
+      const previousDepth = previousRate === undefined ? undefined : previousRate > 0 ? 0.15 : 0;
+      const lfoDepth = lfoRate > 0 ? 0.15 : 0;
+      scheduleGlide(lfoGain.gain, previousDepth, lfoDepth, lfoDepth, time, phaseDuration);
 
       time += phaseDuration;
     }

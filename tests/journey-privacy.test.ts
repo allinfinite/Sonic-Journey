@@ -26,6 +26,14 @@ function assertTiming(status: number, payload: any, suffix: string, duration: nu
   const durations: number[] = payload.journey.phases.map((phase: any) => phase.duration);
   assert.ok(durations.every(d => d >= 1 && d <= 60));
   assert.ok(Math.abs(durations.reduce((sum, d) => sum + d, 0) - duration) < 1e-8);
+  if (suffix === 'transition-timing') {
+    const [a, b] = payload.journey.phases;
+    assert.deepEqual(a.frequency, { start: 30, end: 60 });
+    assert.deepEqual(b.frequency, { start: 60, end: 60 });
+    assert.deepEqual(a.amplitude, { start: 0, end: 0.1 });
+    assert.deepEqual(b.amplitude, { start: 0.1, end: 0 });
+    assert.deepEqual(durations, [2, 3]);
+  }
 }
 
 test('journey generation keeps prompts, titles and provider errors out of logs', async () => {
@@ -54,11 +62,14 @@ test('journey generation keeps prompts, titles and provider errors out of logs',
     }
     const phaseDurations = prompt.includes('fractional-timing') ? [0.75, 1.5, 1.5, 1.25] :
       prompt.includes('long-timing') ? [10, 45, 60] :
-      prompt.includes('impossible-timing') ? [1, 1, 1, 1, 1, 1] : [5];
+      prompt.includes('impossible-timing') ? [1, 1, 1, 1, 1, 1] :
+      prompt.includes('transition-timing') ? [2, 3] : [5];
     const content = prompt.includes('invalid-response')
       ? 'bad JSON with ' + errorMarker
-      : JSON.stringify({ name: titleMarker, phases: phaseDurations.map(duration =>
-          ({ name: 'Settle', duration, frequency: { start: 30, end: 40 }, amplitude: { start: 0.1, end: 0.2 } })
+      : JSON.stringify({ name: titleMarker, phases: phaseDurations.map((duration, i) =>
+          ({ name: 'Settle', duration,
+            frequency: prompt.includes('transition-timing') ? (i ? { start: 80, end: 60 } : { start: 30, end: 40 }) : { start: 30, end: 40 },
+            amplitude: prompt.includes('transition-timing') ? (i ? { start: 0.1, end: 0 } : { start: 0, end: 0.6 }) : { start: 0.1, end: 0.2 } })
         ) });
     res.end(JSON.stringify({ choices: [{ finish_reason: prompt.includes('truncated-response') ? 'length' : 'stop', message: { content } }] }));
   });
@@ -108,7 +119,7 @@ test('journey generation keeps prompts, titles and provider errors out of logs',
         assert.equal(r.payload.message, 'Unable to generate a journey right now. Please try again.');
       }
     }
-    for (const [suffix, duration] of [['fractional-timing', 5], ['long-timing', 179.5], ['impossible-timing', 5]] as const) {
+    for (const [suffix, duration] of [['fractional-timing', 5], ['long-timing', 179.5], ['impossible-timing', 5], ['transition-timing', 5]] as const) {
       const r = await vercel({ prompt: promptMarker + ' ' + suffix, duration });
       assertTiming(r.status, r.payload, suffix, duration);
     }
@@ -152,7 +163,7 @@ test('journey generation keeps prompts, titles and provider errors out of logs',
         assert.equal(payload.message, 'Unable to generate a journey right now. Please try again.');
       }
     }
-    for (const [suffix, duration] of [['fractional-timing', 5], ['long-timing', 179.5], ['impossible-timing', 5]] as const) {
+    for (const [suffix, duration] of [['fractional-timing', 5], ['long-timing', 179.5], ['impossible-timing', 5], ['transition-timing', 5]] as const) {
       const r = await fetch(base + '/api/generate-journey', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ prompt: promptMarker + ' ' + suffix, duration }),
@@ -176,7 +187,7 @@ test('journey generation keeps prompts, titles and provider errors out of logs',
     await delay(100);
     assertNoContent(serverLogs);
     assert.ok(serverLogs.includes('Journey generated with 1 phases'));
-    assert.equal(providerCalls, 14);
+    assert.equal(providerCalls, 16);
   } finally {
     Object.assign(console, originals);
     if (child && child.exitCode === null) {
