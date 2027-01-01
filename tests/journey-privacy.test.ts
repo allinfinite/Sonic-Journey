@@ -21,7 +21,14 @@ test('journey generation keeps prompts, titles and provider errors out of logs',
   const stub = createServer(async (req, res) => {
     let body = '';
     for await (const chunk of req) body += chunk;
-    const messages = JSON.parse(body).messages;
+    const request = JSON.parse(body);
+    assert.equal(request.model, 'gpt-6-luna');
+    assert.equal(request.reasoning_effort, 'none');
+    assert.equal(request.max_completion_tokens, 2000);
+    assert.equal(request.max_tokens, undefined);
+    assert.equal(request.temperature, undefined);
+    assert.deepEqual(request.response_format, { type: 'json_object' });
+    const messages = request.messages;
     const prompt = messages.at(-1).content;
     assert.ok(prompt.includes(promptMarker));
     assert.equal(req.url, '/v1/chat/completions');
@@ -37,7 +44,7 @@ test('journey generation keeps prompts, titles and provider errors out of logs',
       : JSON.stringify({ name: titleMarker, phases: [
           { name: 'Settle', duration: 5, frequency: { start: 30, end: 40 }, amplitude: { start: 0.1, end: 0.2 } }
         ] });
-    res.end(JSON.stringify({ choices: [{ message: { content } }] }));
+    res.end(JSON.stringify({ choices: [{ finish_reason: prompt.includes('truncated-response') ? 'length' : 'stop', message: { content } }] }));
   });
   stub.listen(0, '127.0.0.1');
   await once(stub, 'listening');
@@ -72,7 +79,7 @@ test('journey generation keeps prompts, titles and provider errors out of logs',
     }
     const validation = await vercel(null);
     assert.equal(validation.status, 400);
-    for (const suffix of ['', ' provider-failure', ' invalid-response']) {
+    for (const suffix of ['', ' provider-failure', ' invalid-response', ' truncated-response']) {
       const r = await vercel({ prompt: promptMarker + suffix, duration: 5 });
       if (!suffix) {
         assert.equal(r.status, 200);
@@ -108,7 +115,7 @@ test('journey generation keeps prompts, titles and provider errors out of logs',
       await delay(50);
     }
     assert.ok(ready, 'Express test server did not start');
-    for (const suffix of ['', ' provider-failure', ' invalid-response']) {
+    for (const suffix of ['', ' provider-failure', ' invalid-response', ' truncated-response']) {
       const r = await fetch(base + '/api/generate-journey', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ prompt: promptMarker + suffix, duration: 5 }),
@@ -142,7 +149,7 @@ test('journey generation keeps prompts, titles and provider errors out of logs',
     await delay(100);
     assertNoContent(serverLogs);
     assert.ok(serverLogs.includes('Journey generated with 1 phases'));
-    assert.equal(providerCalls, 6);
+    assert.equal(providerCalls, 8);
   } finally {
     Object.assign(console, originals);
     if (child && child.exitCode === null) {
