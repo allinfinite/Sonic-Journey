@@ -237,18 +237,18 @@ async function generateJourney(prompt: string, duration: number): Promise<Journe
   const userPrompt = createUserPrompt(prompt, duration);
 
   const completion = await openai.chat.completions.create({
-    model: 'gpt-4o',
+    model: 'gpt-6-luna',
     messages: [
       { role: 'system', content: systemPrompt },
       { role: 'user', content: userPrompt },
     ],
-    temperature: 0.7,
+    reasoning_effort: 'none',
     response_format: { type: 'json_object' },
-    max_tokens: 2000,
+    max_completion_tokens: 2000,
   });
 
   const responseContent = completion.choices[0]?.message?.content;
-  if (!responseContent) {
+  if (!responseContent || completion.choices[0]?.finish_reason !== 'stop') {
     throw new Error('No response from OpenAI');
   }
 
